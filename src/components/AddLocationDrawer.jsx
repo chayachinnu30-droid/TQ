@@ -23,17 +23,92 @@ export default function AddLocationDrawer({ dayId, onClose }) {
     setResults(res);
   };
 
-  const extractLink = () => {
-    const match = link.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-    if (match) {
+  const extractLink = async () => {
+    if (!link.trim()) return;
+    let url = link.trim();
+
+    // Try to resolve short links (maps.app.goo.gl, goo.gl/maps)
+    if (url.includes('goo.gl') || url.includes('maps.app')) {
+      try {
+        const res = await fetch(url, { method: 'HEAD', redirect: 'follow' });
+        if (res.url) url = res.url;
+      } catch (e) {
+        // If CORS blocks it, continue with the original URL
+      }
+    }
+
+    let lat = null, lng = null, name = null;
+
+    // Extract place name from URL path: /place/Place+Name/
+    const nameMatch = url.match(/\/place\/([^/@]+)/);
+    if (nameMatch) {
+      name = decodeURIComponent(nameMatch[1].replace(/\+/g, ' '));
+    }
+
+    // Pattern 1: @lat,lng (most common in full Google Maps URLs)
+    const atMatch = url.match(/@(-?\d+\.?\d*),(-?\d+\.?\d*)/);
+    if (atMatch) {
+      lat = atMatch[1];
+      lng = atMatch[2];
+    }
+
+    // Pattern 2: ?q=lat,lng or &q=lat,lng
+    if (!lat) {
+      const qMatch = url.match(/[?&]q=(-?\d+\.?\d*),(-?\d+\.?\d*)/);
+      if (qMatch) {
+        lat = qMatch[1];
+        lng = qMatch[2];
+      }
+    }
+
+    // Pattern 3: ?ll=lat,lng (Apple Maps style)
+    if (!lat) {
+      const llMatch = url.match(/[?&]ll=(-?\d+\.?\d*),(-?\d+\.?\d*)/);
+      if (llMatch) {
+        lat = llMatch[1];
+        lng = llMatch[2];
+      }
+    }
+
+    // Pattern 4: /dir/ or data with !3d and !4d (embedded coords)
+    if (!lat) {
+      const dataMatch = url.match(/!3d(-?\d+\.?\d*)!4d(-?\d+\.?\d*)/);
+      if (dataMatch) {
+        lat = dataMatch[1];
+        lng = dataMatch[2];
+      }
+    }
+
+    // Pattern 5: If the user just pasted a place name without a proper link, try search
+    if (!lat && !url.startsWith('http')) {
+      const searchRes = await searchPlaces(url);
+      if (searchRes.length > 0) {
+        setResults(searchRes);
+        setTab('search');
+        setQuery(url);
+        return;
+      }
+    }
+
+    if (lat && lng) {
       setSelectedPlace({
-        name: 'Location from Maps Link',
-        lat: match[1],
-        lon: match[2],
-        maps_link: link
+        name: name || 'Location from Maps Link',
+        lat: lat,
+        lon: lng,
+        maps_link: link.trim()
       });
     } else {
-      alert('Could not extract coordinates directly from this link. Try using Search instead.');
+      // Last resort: try to use the text as a Nominatim search
+      if (nameMatch && name) {
+        const searchRes = await searchPlaces(name);
+        if (searchRes.length > 0) {
+          setResults(searchRes);
+          setTab('search');
+          setQuery(name);
+          return;
+        }
+      }
+      alert('Could not extract coordinates from this link. Try pasting a full Google Maps URL that contains coordinates, or use Search instead.');
     }
   };
 
